@@ -8,7 +8,14 @@ const { pathToFileURL } = require("node:url");
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(6000);
-    await page.goto(pathToFileURL(process.cwd() + "/index.html").href);
+    await page.goto(
+      pathToFileURL(
+        process.cwd() +
+          (process.argv.includes("--dist")
+            ? "/dist/index.html"
+            : "/index.html"),
+      ).href,
+    );
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
     const value = (fn) => page.evaluate(fn);

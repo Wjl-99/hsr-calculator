@@ -278,7 +278,13 @@
           onchange="restore(this)" /></label
       ><button onclick="reset()">示例队伍</button>
     </header>
-    <section id="scenarios"></section>
+    <section id="scenarios" aria-live="polite">
+      <div class="row">
+        <span>正在加载关卡和角色数据。若长时间没有显示队伍，请重新加载。</span>
+        <button onclick="location.reload()">重新加载</button>
+      </div>
+      <noscript>请启用 JavaScript 后再打开模拟器。</noscript>
+    </section>
     <div class="layout">
       <aside id="editor"></aside>
       <div id="out">
