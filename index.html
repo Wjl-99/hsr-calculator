@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>星轨演算室</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0b1120;
+      color: #eaf0ff;
+      font:
+        14px/1.6 "Microsoft YaHei",
+        sans-serif;
+      background-image: radial-gradient(
+        ellipse at 75% 0,
+        #1b2744,
+        transparent 55%
+      );
+      min-height: 100vh;
+    }
+    main {
+      width: min(1380px, 96%);
+      margin: auto;
+      padding-bottom: 50px;
+    }
+    header,
+    .row,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      padding: 24px 0;
+    }
+    h1 {
+      font-size: 22px;
+      letter-spacing: 2px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 0 0 12px;
+    }
+    b,
+    .gold {
+      color: #f5d698;
+    }
+    small,
+    label,
+    p,
+    summary {
+      color: #a7b6d0;
+      font-size: 12px;
+    }
+    button,
+    input,
+    select,
+    .btn {
+      font: inherit;
+      color: inherit;
+      border: 1px solid #34415a;
+      background: #10192b;
+      border-radius: 7px;
+      padding: 7px 10px;
+      min-width: 0;
+    }
+    button,
+    summary,
+    .btn {
+      cursor: pointer;
+    }
+    button:hover,
+    .btn:hover,
+    input:focus,
+    select:focus {
+      border-color: #86dbda;
+    }
+    button.active,
+    .primary {
+      background: #f4d59c;
+      color: #172031;
+      border-color: transparent;
+      font-weight: bold;
+    }
+    input,
+    select {
+      width: 100%;
+      color: #eff4ff;
+      display: block;
+      font-size: 14px;
+      margin-top: 4px;
+    }
+    section {
+      background: #151f33;
+      border: 1px solid #293751;
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 14px;
+      min-width: 0;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 390px 1fr;
+      gap: 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin: 12px 0;
+    }
+    .right {
+      margin-left: auto;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr;
+      gap: 10px;
+      padding: 16px 0;
+    }
+    .metrics strong {
+      display: block;
+      font: 600 clamp(19px, 2vw, 32px)/1.5 Consolas;
+      color: #f5d698;
+    }
+    .scroll {
+      overflow: auto;
+      max-height: 470px;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      white-space: nowrap;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 9px;
+      border-bottom: 1px solid #293650;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      background: #1d2b45;
+      color: #b3c1da;
+      font-weight: 400;
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+    }
+    details {
+      margin: 10px 0;
+    }
+    summary {
+      color: #87dfd7;
+    }
+    .track {
+      position: relative;
+      height: 24px;
+      background: #0d1627;
+      flex: 1;
+      border-radius: 5px;
+      background-image: linear-gradient(90deg, #34415a 1px, transparent 1px);
+      background-size: 20%;
+    }
+    i {
+      position: absolute;
+      top: 3px;
+      transform: translateX(-50%);
+      font: normal 12px/18px monospace;
+      text-align: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      color: #10192b;
+    }
+    .line {
+      display: flex;
+      gap: 12px;
+      margin: 9px 10px 9px 0;
+    }
+    .line span {
+      width: 76px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    a {
+      color: #83dfd4;
+    }
+    .notice {
+      border-left: 3px solid #efc985;
+      padding-left: 10px;
+    }
+    nav {
+      border-bottom: 1px solid #334057;
+      padding-bottom: 14px;
+    }
+    nav button {
+      border: none;
+    }
+    #out {
+      min-width: 0;
+    }
+    @media (max-width: 920px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      section {
+        padding: 12px;
+      }
+      header {
+        padding: 14px 0;
+      }
+      .right {
+        margin: 0;
+      }
+    }
+    .hit {
+      cursor: pointer;
+    }
+    .hit:hover,
+    .hit:focus {
+      background: #2b3d58;
+    }
+    #hitInfo {
+      background: #10192b;
+      padding: 12px;
+      border-radius: 8px;
+      margin: 12px 0;
+    }
+    #hitInfo p {
+      color: #abebdd;
+      margin: 4px 0;
+    }
+    #scenarios {
+      padding: 14px 18px;
+    }
+    #scenarios p {
+      margin: 8px 0;
+    }
+    #scenarios details {
+      margin: 4px 0;
+    }
+    .grid label {
+      min-width: 0;
+    }
+  </style>
+  <main>
+    <header>
+      <h1><b>✧</b> 星轨演算室</h1>
+      <small>崩坏：星穹铁道　/　战斗模拟　v0.2</small
+      ><button class="right" onclick="save()">导出配置</button
+      ><label class="btn"
+        >导入 JSON<input
+          hidden
+          style="display: none"
+          type="file"
+          accept=".json"
+          onchange="restore(this)" /></label
+      ><button onclick="reset()">示例队伍</button>
+    </header>
+    <section id="scenarios"></section>
+    <div class="layout">
+      <aside id="editor"></aside>
+      <div id="out">
+        <section>
+          <nav id="tabs"></nav>
+          <div id="summary"></div>
+          <div id="stageinfo"></div>
+          <div id="panel"></div>
+        </section>
+        <section id="history"></section>
+        <section>
+          <details open>
+            <summary>计算范围与假设</summary>
+            <p>
+              按 80 级期望伤害计算，统计总伤含溢出。首轮 150 AV，后续每轮 100
+              AV，换波重置行动条和当前轮，保留能量及战技点。技能优先按行动循环执行，点数不足改普攻。优先读取技能回能表，缺失时按普攻回
+              20、战技回 30、终结技回
+              5，可展开回能设置修改。满能检查在开场和事件后执行，部分特殊资源按独立规则估算。
+            </p>
+            <p>
+              星启模式采用 95
+              级敌人表，战技点上限随队伍变化。记忆紊流按终结技与追击增伤
+              50%、每轮最多 15 段、每段生命 1.2%
+              轮流分配估算。击破后延后行动，未算击破伤害。敌人按速度行动和恢复韧性，可模拟首位受击回能。未模拟敌方完整技能、队伍生存、控制和全部召唤。节点结果用于检查轴与公式。
+            </p>
+            <p>
+              已实现希儿加速、增幅及部分星魂，布洛妮娅战技拉首位、普攻自拉与大招，佩拉大招必定减防及天赋简化。于夜色中按速度叠层。遗器按整套，计入数据表静态攻速、攻击、双暴与对应属性增伤，另算量子套减防与快枪手普攻。光锥基础攻击始终计入，同命途才计静态被动。
+            </p>
+            <p>
+              星启示例实现了部分追击、欢愉和忆灵效果。其他技能按所填倍率结算，未完整适配持续伤害、特殊资源、行迹和条件效果。星魂等级提升需手调倍率。金数按所有五星角色本体与星魂、五星光锥叠影合计，含常驻。示例面板和敌人为自设。
+            </p>
+            <small
+              >资料来自
+              <a href="https://github.com/Mar-7th/StarRailRes"
+                >StarRailRes 中文快照</a
+              >
+              ·
+              <a href="https://www.prydwen.gg/star-rail/guides/damage-formula"
+                >伤害公式参考</a
+              ></small
+            >
+          </details>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script src="data.js"></script>
+  <script src="skills.js"></script>
+  <script src="engine.js"></script>
+  <script src="stages.js"></script>
+  <script src="reference.js"></script>
+  <script src="app.js"></script>
+</html>
