@@ -15,7 +15,7 @@ const references = [
   {
     time: 200,
     label: "03:20",
-    limit: "未还原怨火灼身、召唤物和龙灵。花火按普通版的部分技能与星魂计算。",
+    limit: "未还原怨火灼身、召唤物和龙灵。花火按强化版的部分技能与星魂计算。",
     units: [
       [1015, 0, 23046, 1, 105, "E"],
       [1306, 6, 23034, 1, 162, "E"],
@@ -35,7 +35,26 @@ const references = [
       [1217, 1, 21021, 5, 155, "EAA"],
     ],
   },
+  {
+    limit: "弹射均分，火花每动按一次互动。盲盒仅计必触发。未计虫群召唤和自爆。",
+    units: [
+      [1506, 1, 23057, 1, 143, "E"],
+      [1501, 0, 23053, 1, 145, "E"],
+      [1502, 0, 23054, 1, 160, "EAA"],
+      [1511, 0, 23065, 1, 143, "E"],
+    ],
+  },
+  {
+    limit: "未计召唤与首领特殊机制。首领无韧性条，按未击破估算。",
+    units: null,
+  },
+  {
+    limit: "未计帕姆王召唤、污染和转阶段特殊机制。忆灵按固定序列估算。",
+    units: null,
+  },
 ];
+references[4].units = references[1].units;
+references[5].units = references[0].units;
 function reference(i) {
   const team = references[i].units.map(
     ([id, eid, cone, rank, speed, seq, hp]) => {
@@ -53,7 +72,7 @@ function reference(i) {
       };
       if (id === 1407) Object.assign(m, { cap: 34000, energy: 0, gainU: 0 });
       if ([1415, 1506].includes(id)) Object.assign(m, { energy: 0, gainU: 0 });
-      if ([1506, 1501, 1502].includes(id)) m.joy = 100;
+
       return m;
     },
   );
@@ -71,7 +90,9 @@ function reference(i) {
       vul: 0,
       quantum: 1,
       broken: 0,
-      sp: i === 1 ? 6 : 3,
+      sp: 3,
+      phases: i === 3 ? 1 : 2,
+      tech: 1,
       limit: 1250,
       target: i === 2 ? 1 : 0,
     },
@@ -79,6 +100,13 @@ function reference(i) {
 }
 const fieldDefaults = {
   stage: 0,
+  tech: 0,
+  ownership: 0,
+  emanator: 0,
+  box: 0,
+  gift: 0,
+  opening: null,
+  afterMoment: null,
   dr1: 0,
   dr2: 0,
   hitEnergy: 0,

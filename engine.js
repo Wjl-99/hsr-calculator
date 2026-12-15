@@ -18,15 +18,19 @@ function member(id) {
     cr: 60,
     cd: 140,
     bonus: 39,
-    energy: 50,
+    energy: ["1511", "1506"].includes(id) ? 0 : 50,
     a:
-      { 1407: 70, 1409: 70, 1413: 70, 1415: 70, 1403: 30, 1217: 50 }[id] ??
+      { 1511: 50, 1407: 70, 1409: 70, 1413: 70, 1415: 70, 1403: 30, 1217: 50 }[
+        id
+      ] ??
       (ratios[0] || 0),
-    b: id === "1407" ? 50 : ratios[1] || 0,
-    u: { 1403: 30, 1413: 100, 1501: 50 }[id] ?? (ratios[2] || 0),
+    b: id === "1511" ? 50 : id === "1407" ? 50 : ratios[1] || 0,
+    u: { 1511: 200, 1403: 30, 1413: 100, 1501: 50 }[id] ?? (ratios[2] || 0),
     seq:
       ratios[1] ||
-      ["1015", "1101", "1306", "1407", "1413", "1501", "1506"].includes(id)
+      ["1015", "1101", "1306", "1407", "1413", "1501", "1506", "1511"].includes(
+        id,
+      )
         ? "E"
         : "EAA",
     hp: 6000,
@@ -63,7 +67,11 @@ function stats(x) {
     name: c.name,
     base,
     power: base * (1 + x.atk / 100 + (p.AttackAddedRatio || 0)) + x.flat,
-    spd: x.speed + c.spd * (p.SpeedAddedRatio || 0),
+    baseSpeed: c.spd + (p.BaseSpeed || 0),
+    spd:
+      x.speed +
+      (p.BaseSpeed || 0) +
+      (c.spd + (p.BaseSpeed || 0)) * (p.SpeedAddedRatio || 0),
     rate: x.cr / 100 + (p.CriticalChanceBase || 0),
     crit: x.cd / 100 + (p.CriticalDamageBase || 0),
     boost:
@@ -124,7 +132,13 @@ function simulate(team, f, detail = true) {
     : [[{ ...f, resist: {}, weak: [], toughness: 0 }]];
   const party = team.map((m) => ({
     ...stats(m),
-    en: (m.cap * m.energy) / 100,
+    cap: m.id === "1511" ? 8 : m.id === "1506" ? 60 : m.cap,
+    en:
+      m.id === "1511"
+        ? Math.floor((8 * m.energy) / 100)
+        : m.id === "1506"
+          ? (60 * m.energy) / 100
+          : (m.cap * m.energy) / 100,
     dist: 10000,
     n: 0,
     sum: 0,
@@ -132,11 +146,21 @@ function simulate(team, f, detail = true) {
     charge: 0,
     stacks: 0,
     fx: {},
+    batches: [],
     hpNow: m.hp,
     ultCount: 0,
   }));
   const by = (id) => party.find((x) => x.id === String(id));
   const elators = party.filter((x) => DB.c[x.id].path === "Elation");
+  const modern = stage?.id >= 30127121;
+  const aha = by(1511),
+    yao = by(1502),
+    fire = by(1501);
+  const lcParams = (x, id) =>
+    x?.cone === String(id) && DB.c[x.id].path === DB.l[id].path
+      ? DB.l[id].params[x.rank - 1]
+      : null;
+  const sign = lcParams(yao, 23054);
   const sparkle = by(1306),
     archer = by(1015),
     tribbie = by(1403),
@@ -145,6 +169,7 @@ function simulate(team, f, detail = true) {
     cyrene = by(1415);
   const maxSp =
     5 +
+    (archer ? 2 : 0) +
     (sparkle ? (sparkle.eid >= 4 ? 3 : 2) : 0) +
     (party.some((x) => x.cone === "23053" && DB.c[x.id].path === "Elation")
       ? Math.min(elators.length, 3)
@@ -165,9 +190,57 @@ function simulate(team, f, detail = true) {
     points = 0,
     ahaDist = 10000,
     finished = false;
+  let ascension = 0,
+    emanator = null,
+    forty = false,
+    shielded = false,
+    coneIgnore = 0,
+    moments = 0,
+    returned = 0,
+    debtLoss = 0;
+  let momentBase = null;
+  const ascend = () => ascension > 0;
+  const boosted = () => ascend() && aha.eid >= 2;
+  const banger = (x) => x.batches.reduce((a, v) => a + v.n, 0) || x.points;
+  const extraPoints = (x) =>
+    x === aha && aha.eid >= 4
+      ? party.reduce((s, y) => s + (y === aha ? 0 : banger(y)), 0)
+      : 0;
+  const traceJoy = (x) => {
+    const speed = spd(x);
+    if (x === aha) return speed >= 150 ? 1.5 : speed >= 125 ? 1.2 : 0;
+    if (x === wolf && speed >= 160)
+      return 0.5 + Math.min(100, Math.floor(speed - 160)) * 0.02;
+    if (x === yao && speed >= 120)
+      return 0.3 + Math.min(200, Math.floor(speed - 120)) * 0.01;
+    if (x === fire)
+      return clamp(Math.floor((x.power - 2000) / 100) * 0.05, 0, 0.8);
+    return 0;
+  };
+  const ownJoy = (x) =>
+    x.joy / 100 +
+    traceJoy(x) +
+    (x === emanator ? (aha.eid >= 5 ? 0.22 : 0.2) : 0);
+  const joyOf = (x) =>
+    ownJoy(x) + (status(yao, "field") ? 0.2 * ownJoy(yao) : 0);
+  const wish = (n) => {
+    if (aha) aha.en = Math.min(10, aha.en + n);
+  };
+  function supportWish() {
+    if (aha && !shielded) {
+      shielded = true;
+      wish(1);
+      record(aha, "行迹回愿", 0, "受到队友治疗或护盾，愿力 +1");
+    }
+  }
+  function hidden(n) {
+    if (wolf)
+      wolf.en = Math.min(ascend() ? (boosted() ? 999 : 360) : 240, wolf.en + n);
+  }
   const spd = (x) => x.spd + DB.c[x.id].spd * 0.25 * x.fast;
   const ahaSpeed =
-    80 +
+    (aha?.baseSpeed ??
+      (stage && !modern ? 80 : [80, 94, 106][f.ownership || 0])) +
     elators
       .map(spd)
       .sort((a, b) => b - a)
@@ -183,15 +256,32 @@ function simulate(team, f, detail = true) {
   const target = () => alive()[f.target === 1 ? alive().length - 1 : 0];
   const clear = () => !enemies.some((e) => e.left > 0);
   const gain = (x, v) => {
-    if ([cast, cyrene, wolf].includes(x)) return;
-    x.en = clamp(x.en + v * (1 + x.err / 100), 0, x.cap);
+    if ([cast, cyrene, wolf, aha].includes(x)) return;
+    x.en = clamp(
+      x.en +
+        v *
+          (1 + x.err / 100 + (x === yao && status(yao, "sign") ? sign[4] : 0)),
+      0,
+      x.cap,
+    );
   };
-  const addSP = (n) => (sp = clamp(sp + n, 0, maxSp));
+  let bank = 0;
+  function addSP(n) {
+    const before = sp;
+    sp = clamp(sp + n, 0, maxSp);
+    if (archer && sp > before && sp >= 4) buff(archer, "archerCrit", 1.2, 1);
+  }
   function punch(n) {
     points += n;
-    if (wolf) wolf.en = Math.min(240, wolf.en + n);
+    hidden(n);
+    if (aha && !forty && points >= 40) {
+      forty = true;
+      wish(1);
+      all("cheer", aha.eid >= 5 ? 0.44 : 0.4, 3);
+      record(aha, "笑点达标", 0, "愿力 +1，全队暴伤提升 3 回合");
+    }
   }
-  punch(elators.length);
+
   function record(x, action, dmg = 0, note = "", enemy = null, factors = null) {
     total += dmg;
     if (x) x.sum += dmg;
@@ -214,6 +304,11 @@ function simulate(team, f, detail = true) {
         note,
         factors,
         points,
+        wish: aha?.en,
+        ascension,
+        banger: x ? banger(x) : 0,
+        debt: enemy?.debt,
+        moment: moments,
         target: enemy?.name || "—",
         tough: enemy?.bar,
       });
@@ -223,13 +318,16 @@ function simulate(team, f, detail = true) {
     phase = 1;
     enemies = waves[wave].map((e) => ({
       ...e,
-      left: e.hp,
+      debt: aha?.eid >= 6 ? e.hp * 0.2 : 0,
+      left: e.hp * (aha?.eid >= 6 ? 0.8 : 1),
       dist: 10000,
       bar: e.toughness,
       def: 0,
       mark: null,
     }));
     party.forEach((x) => (x.dist = 10000));
+    debtLoss += enemies.reduce((s, e) => s + e.debt, 0);
+    if (sign) yao.en = Math.min(yao.cap, yao.en + sign[5]);
     if (stage) {
       deadline = time + (cycle ? 100 : 150);
       ahaDist = 10000;
@@ -242,25 +340,35 @@ function simulate(team, f, detail = true) {
       );
     }
   }
-  function harm(e, v) {
-    if (cycle === 0) zeroCycleDamage += Math.min(e.left, v);
-    effective += Math.min(e.left, v);
-    e.left = Math.max(0, e.left - v);
+  // Only HP inside the claimed portion is lost. Never count a claim as an extra hit.
+  function harm(e, v, ally = true) {
+    const lost = Math.min(e.left, v);
+    if (cycle === 0) zeroCycleDamage += lost;
+    effective += lost;
+    e.left -= lost;
+    if (ally && aha) e.debt = Math.min(e.hp, e.debt + lost * 0.25);
   }
   function advancePhase() {
     if (!clear()) return;
     if (stage && wave === 1 && phase < (f.phases || 2)) {
       phase++;
       for (const e of enemies) {
-        e.left = e.hp;
+        e.debt = Math.max(
+          aha?.eid >= 6 ? e.hp * 0.2 : 0,
+          Math.min(e.hp * 0.1, e.debt),
+        );
+        debtLoss += e.debt;
+        e.left = e.hp - e.debt;
         e.bar = e.toughness;
         e.dist = 10000;
         e.def = 0;
         e.mark = null;
       }
       record(null, "首领阶段 " + phase);
-    } else if (wave + 1 < waves.length) enter();
-    else finished = true;
+    } else if (wave + 1 < waves.length) {
+      enter();
+      wolfTechnique();
+    } else finished = true;
   }
   function attack(
     x,
@@ -277,15 +385,25 @@ function simulate(team, f, detail = true) {
       breakPower = 0,
       note = "",
       memory = false,
+      secondary = false,
+      fixed = null,
+      joyOverride = null,
+      spent = false,
+      independent = 1,
     } = {},
   ) {
-    const primary = target();
+    const primary = fixed ?? target();
     if (!primary) return;
     const targets = aoe || splash || bounce ? alive() : [primary];
     let sum = 0;
     const c = DB.c[x.id],
       ult = k === "u",
-      special = ult || k === "follow";
+      special = ult || k === "follow" || (x === aha && k === "b"),
+      basic = k === "a" || (x === fire && k === "b"),
+      turbulence = stage && !secondary && (modern ? basic : special);
+    const luck = status(yao, "sign") ? sign : null;
+    const fireLC = lcParams(x, 23053);
+    const wolfLC = lcParams(x, 23057);
     const lc =
       x.cone === "23001" && c.path === "Rogue"
         ? DB.l[x.cone].params[x.rank - 1]
@@ -298,6 +416,7 @@ function simulate(team, f, detail = true) {
       x.power +
       x.base *
         (status(x, "atk") +
+          status(x, "sparkAtk") +
           status(x, "cipherAtk") +
           (x.cone === "23046" && c.path === "Rogue"
             ? (maxSp >= 6 ? 0.4 : 0) + 0.1 * x.stacks
@@ -305,6 +424,8 @@ function simulate(team, f, detail = true) {
     for (const e of targets) {
       const rate = clamp(
         x.rate +
+          (luck?.[1] || 0) +
+          (ascend() && x === aha ? (boosted() ? 0.2 : 0.12) : 0) +
           (x.id === "1102" && x.eid >= 1 && e.left <= e.hp * 0.8 ? 0.15 : 0) +
           (x === wolf ? x.en * 0.004 : 0),
         0,
@@ -314,6 +435,18 @@ function simulate(team, f, detail = true) {
         1 +
         rate *
           (x.crit +
+            (luck?.[2] || 0) +
+            status(x, "cheer") +
+            status(x, "archerCrit") +
+            (x === yao ? 0.6 : 0) +
+            (fire ? Math.min(0.8, points * 0.08) : 0) +
+            (x === wolf
+              ? (ascend() ? 0.4 : 0) +
+                Math.min(
+                  x.en * 0.008,
+                  2 * Math.max(0, x.rate + (luck?.[1] || 0) + x.en * 0.004 - 1),
+                )
+              : 0) +
             status(x, "cd") +
             status(x, "sparkCd") +
             (memory ? status(x, "memoryCd") : 0) +
@@ -324,13 +457,13 @@ function simulate(team, f, detail = true) {
         bonus +
         status(x, "pull") +
         status(x, "amp") +
+        status(x, "tribbieBoost") +
         status(x, "hymn") +
         status(x, "chargeBuff") +
         (cyrene ? 0.2 : 0) +
-        (stage && special ? 0.5 : 0) +
+        (turbulence ? 0.5 : 0) +
         (k === "a" && x.set === "102" ? 0.1 : 0) +
-        (!ult && lc ? stacks * lc[2] : 0) +
-        status(x, "spStacks") * (0.06 + status(x, "cipher"));
+        (!ult && lc ? stacks * lc[2] : 0);
       const ignore =
         f.shred / 100 +
         (e.def ? 0.4 : 0) +
@@ -339,11 +472,20 @@ function simulate(team, f, detail = true) {
             ? 0.2
             : 0.1
           : 0) +
-        (sparkle?.eid >= 2 ? 0.08 * status(x, "spStacks") : 0) +
-        (joy && x.cone === "23057" ? 0.2 : 0);
+        (sparkle?.eid >= 2 ? 0.1 * status(x, "spStacks") : 0) +
+        (joy && wolfLC ? wolfLC[1] : 0) +
+        (joy && fireLC ? fireLC[5] * x.stacks : 0) +
+        coneIgnore +
+        (ascend() && fire ? (boosted() ? 0.2 : 0.15) : 0) +
+        (ascend() && x === aha ? (boosted() ? 0.6 : 0.3) : 0);
       const a = multipliers({
         elation: joy,
-        power: hpBased ? x.hp : atk,
+        power: hpBased
+          ? x.hp +
+            (x === tribbie && status(x, "zone")
+              ? 0.09 * party.reduce((s, y) => s + y.hp, 0)
+              : 0)
+          : atk,
         ratio:
           (bounce
             ? ratio / targets.length
@@ -360,20 +502,25 @@ function simulate(team, f, detail = true) {
           x.pen / 100 -
           status(tribbie, "pen") -
           status(x, "yaoPen") -
-          status(cast, "dragon"),
+          status(cast, "dragon") -
+          (status(x, "sparkCd") ? 0.1 : 0),
         vulnerable:
           f.vul / 100 +
+          (wolf?.super && wolf.eid >= 1 ? 0.2 : 0) +
+          status(x, "spStacks") *
+            ((sparkle?.eid >= 3 ? 0.044 : 0.04) + status(x, "cipher")) +
           status(tribbie, "zone") +
           status(x, "omen") +
           status(x, "night"),
-        broken: stage ? e.bar <= 0 : f.broken,
+        broken: stage ? e.toughness > 0 && e.bar <= 0 : f.broken,
         reductions: [(f.dr1 || 0) / 100, (f.dr2 || 0) / 100],
         truth: x.truth / 100 + status(cyrene, "true"),
-        independent: x.independent / 100,
-        joy: x.joy / 100 + status(x, "joy"),
-        laugh: x.laugh / 100,
-        points: p,
+        independent: (x.independent / 100) * independent,
+        joy: joy ? (joyOverride ?? joyOf(x)) : 0,
+        laugh: x.laugh / 100 + (aha?.eid >= 1 ? 0.15 : 0),
+        points: p + extraPoints(x),
       });
+      if (momentBase !== null) momentBase += a.amount / a.factors.真伤;
       harm(e, a.amount);
       sum += a.amount;
       let msg = note;
@@ -385,21 +532,46 @@ function simulate(team, f, detail = true) {
         }
       }
       record(x, label, a.amount, msg, e, a.factors);
-      if (e.mark && e.left > 0) {
+      if (!secondary && e.mark && e.left > 0) {
         harm(e, e.mark.value);
         record(e.mark.actor, "乱蝶", e.mark.value, "终结技快照", e);
       }
       if (x.id === "1102" && ult && x.eid === 6)
         e.mark = { actor: x, value: a.amount * 0.15 };
     }
-    if (special && stage) turb = Math.min(15, turb + 1);
+    if (secondary) return;
+    if (turbulence) turb = Math.min(15, turb + 1);
+    if (tribbie && x !== tribbie) gain(tribbie, 1.5 * targets.length);
+    if (yao && banger(yao) && !clear()) {
+      attack(
+        x,
+        "luck",
+        20 * (spent ? 2 : 1) * (ascend() ? (boosted() ? 1.4 : 1.2) : 1),
+        "大吉大利",
+        {
+          secondary: true,
+          joy: true,
+          p: banger(yao),
+          joyOverride: Math.max(joyOf(yao), joyOf(x)),
+          note: spent ? "消耗战技点，合计两次" : "一次",
+        },
+      );
+    }
     if (status(tribbie, "zone") && k !== "zone" && !clear()) {
-      const e = alive().sort((a, b) => b.left - a.left)[0];
-      if (tribbie.eid >= 1) {
-        harm(e, sum * 0.24);
-        record(tribbie, "结界真伤", sum * 0.24, "按本次攻击总伤害的24%", e);
+      const e = targets
+        .filter((e) => e.left > 0)
+        .sort((a, b) => b.left - a.left)[0];
+      if (e) {
+        if (tribbie.eid >= 1) {
+          harm(e, sum * 0.24);
+          record(tribbie, "结界真伤", sum * 0.24, "按本次攻击总伤害的24%", e);
+        }
+        if (e.left > 0)
+          attack(tribbie, "zone", 12 * targets.length, "结界附伤", {
+            secondary: true,
+            fixed: e,
+          });
       }
-      if (!clear()) attack(tribbie, "zone", 12 * targets.length, "结界附伤");
     }
     if (archer && x !== archer && archer.charge && k !== "zone" && !clear()) {
       archer.charge--;
@@ -413,26 +585,136 @@ function simulate(team, f, detail = true) {
   }
   function instant(fixed = 0) {
     const n = fixed || points;
-    if (!n) return;
-    if (!fixed) points = 0;
-    record(null, "阿哈时刻", 0, "计入 " + n + " 笑点");
-    for (const x of elators) {
+    if (clear()) return;
+    moments++;
+
+    record(
+      null,
+      "阿哈时刻",
+      0,
+      (fixed ? "额外回合 · 不消耗" : "常规回合 · 消耗") +
+        n +
+        (ascend() ? " 爽点" : " 笑点"),
+    );
+    momentBase = 0;
+    // Performance numbers 116, 144, 999. Aeon always performs last.
+    for (const x of [yao, fire, wolf].filter(Boolean)) {
       const opts = { joy: true, p: n };
-      if (x.id === "1502") {
+      if (x === yao) {
         all("omen", 0.16, 3);
         attack(x, "joy", 100, "赠君一卦", { ...opts, aoe: true });
-        attack(x, "joy", 100, "爻光弹射", { ...opts, bounce: true });
+        attack(x, "joy", 100, "爻光弹射", {
+          ...opts,
+          bounce: true,
+          secondary: true,
+        });
+        addSP(1);
       }
-      if (x.id === "1501") {
-        attack(x, "joy", 50, "信号溢出", { ...opts, aoe: true });
-        attack(x, "joy", 500, "火花弹射", { ...opts, bounce: true });
-        x.free = 2;
+      if (x === fire) {
+        const factor = ascend() ? (boosted() ? 2.2 : 1.5) : 1;
+        attack(x, "joy", 50 * factor, "信号溢出", { ...opts, aoe: true });
+        attack(x, "joy", 500 * factor, "火花弹射", {
+          ...opts,
+          bounce: true,
+          secondary: true,
+        });
+        x.free = (x.free || 0) + 2;
       }
-      if (x === wolf)
-        attack(x, "joy", 540, "崩坏级伤害演示", { ...opts, bounce: true });
-      buff(x, "banger", status(x, "banger") + n, 2);
+      if (x === wolf) {
+        x.boxReady = true;
+        hidden((n >= 20 ? 20 : 0) + (n >= 40 ? 20 : 0) + (x.super ? 0 : 15));
+        if (x.super)
+          attack(x, "joy", 540, "崩坏级伤害演示", { ...opts, bounce: true });
+        else record(x, "普通欢愉技", 0, "获得隐藏分");
+      }
     }
-    if (!fixed) punch(elators.length);
+    if (aha) {
+      wish(1);
+      attack(
+        aha,
+        "joy",
+        aha.eid >= 5 ? 66 : aha.eid >= 3 ? 63 : 60,
+        "阿哈压轴",
+        { joy: true, p: n, aoe: true },
+      );
+      const enemiesLeft = alive(),
+        fraction = aha.eid >= 4 ? 0.25 : 0.2;
+      for (const e of enemiesLeft) {
+        const v = (momentBase * fraction) / enemiesLeft.length;
+        harm(e, v);
+        record(
+          aha,
+          "压轴真伤",
+          v,
+          "本次非真伤 " +
+            momentBase.toFixed(1) +
+            " × " +
+            fraction * 100 +
+            "% ÷ " +
+            enemiesLeft.length,
+          e,
+        );
+      }
+    }
+    momentBase = null;
+    for (const x of elators) x.batches.push({ n, duration: x === yao ? 3 : 2 });
+    if (ascend()) hidden(Math.floor(n * (boosted() ? 0.4 : 0.2)));
+    forty = false;
+    const refund = !fixed && ascend() ? Math.floor(n * 0.1) : 0;
+    returned += refund;
+    if (!fixed) {
+      points = Math.max(0, points - n);
+      punch((f.afterMoment ?? elators.length) + refund);
+    }
+    record(
+      null,
+      "时刻结算",
+      0,
+      "各获得 " +
+        n +
+        (ascend() ? " 绝活共赏" : " 好活当赏") +
+        (refund ? "，返还 " + refund + " 爽点" : ""),
+    );
+  }
+  // Count guaranteed drops only. Optional rewards model a fixed outcome.
+  function wolfTechnique() {
+    if (!f.tech || !wolf || clear()) return;
+    attack(wolf, "box", 90, "秘技盲盒", {
+      joy: true,
+      p: 99,
+      bounce: true,
+      secondary: true,
+      note: "固定计入 99 点好活当赏",
+    });
+    punch(3);
+    record(wolf, "怪怪怪味豆", 0, "秘技笑点 +3");
+  }
+  function box(count, source) {
+    if (!wolf?.super || !banger(wolf)) return;
+    for (let i = 0; i < count && !clear(); i++) {
+      const before = wolf.sum;
+      attack(wolf, "box", 90, "头号补给盲盒", {
+        joy: true,
+        p: banger(wolf),
+        bounce: true,
+        secondary: true,
+        note: source,
+      });
+      if (f.box === 1 && !clear()) {
+        const e = alive().sort((a, b) => b.left - a.left)[0],
+          v = (wolf.sum - before) * 0.2;
+        harm(e, v);
+        record(wolf, "超超超大剑", v, "盲盒总伤的 20%", e);
+      }
+      if (f.box === 2) {
+        addSP(2);
+        record(wolf, "爆爆爆炸蛋", 0, "战技点 +2");
+      }
+      if (f.box === 3) {
+        punch(3);
+        record(wolf, "怪怪怪味豆", 0, "笑点 +3");
+      }
+    }
   }
   function lose(x, v) {
     const amount = Math.min(x.hpNow - 1, v);
@@ -460,7 +742,7 @@ function simulate(team, f, detail = true) {
       return;
     x.lastBurst = time;
     const before = x.en;
-    x.en = 0;
+    x.en = x === aha ? before - 8 : 0;
     gain(x, x.gainU);
     x.ultCount++;
     let note = "释放前 " + before.toFixed(1) + " / " + x.cap;
@@ -471,8 +753,11 @@ function simulate(team, f, detail = true) {
     }
     if (x.id === "1102") buff(x, "amp", x.eid >= 3 ? 0.88 : 0.8, 2);
     if (x === sparkle) {
-      addSP(x.eid >= 4 ? 5 : 4);
-      all("cipher", 0.1, x.eid ? 3 : 2);
+      const restored = x.eid >= 4 ? 7 : 6;
+      bank = Math.min(10, bank + Math.max(0, sp + restored - maxSp));
+      addSP(restored);
+      all("cipher", x.eid >= 5 ? 0.0648 : 0.06, 3);
+      note += " 溢出储存 " + bank;
       if (x.eid) all("cipherAtk", 0.4, 3);
       note += " 谜诡";
     }
@@ -483,29 +768,58 @@ function simulate(team, f, detail = true) {
     if (x === archer) x.charge = Math.min(4, x.charge + 2);
     if (x.id === "1217") {
       for (const y of party)
-        if (y !== x && y !== wolf && y !== cast && y !== cyrene)
+        if (y !== x && y !== wolf && y !== cast && y !== cyrene && y !== aha)
           y.en = Math.min(y.cap, y.en + 0.2 * y.cap);
       all("atk", 0.4, 2);
     }
     if (x === wolf) {
+      x.boxReady = true;
       x.super = 3;
       x.en = before;
       x.dist = 0;
-      if (x.cone === "23057") punch(20);
+      hidden(20);
+      if (x.cone === "23057") punch(DB.l[x.cone].params[x.rank - 1][2]);
     }
-    if (x.id === "1501") punch(2);
+    if (x === fire) {
+      const tier = Math.min(elators.length, 3) - 1;
+      punch(2 + [2, 4, 8][tier]);
+      x.free = (x.free || 0) + [1, 1, 4][tier];
+    }
     if (x.id === "1502") {
+      if (sign) buff(x, "sign", 1, sign[3]);
       punch(5);
       all("yaoPen", 0.2, 3);
     }
     if (x === cyrene) {
       x.done = true;
       buff(x, "true", 0.24, Infinity);
-      for (const y of party) if (y !== x) y.en = y.cap;
+      for (const y of party) if (y !== x && y !== aha) y.en = y.cap;
     }
     if (x === cast) buff(x, "dragon", 0.2, 1);
     if (x.id === "1413") all("night", 0.3, 2);
-    if (
+    if (x === aha) {
+      ascension = 3;
+      shielded = false;
+      ahaDist = Math.max(0, ahaDist - 2000);
+      const scale = aha.eid >= 3 ? 1.08 : 1;
+      attack(x, "u", x.u * scale, "终结技", {
+        aoe: true,
+        joy: true,
+        p: banger(x),
+        breakPower: 20,
+        note: note + " · 升格 3 回合，阿哈时刻提前 20%",
+      });
+      attack(x, "u", 300 * scale, "终结技弹射", {
+        bounce: true,
+        secondary: true,
+        joy: true,
+        p: banger(x),
+      });
+      if (x.eid >= 6 && x.ultCount === 1) {
+        ahaDist = 0;
+        punch(100);
+      }
+    } else if (
       x.id === "1106" ||
       x.id === "1414" ||
       x.id === "1413" ||
@@ -513,7 +827,7 @@ function simulate(team, f, detail = true) {
       x.u
     ) {
       if (x.id === "1106") gain(x, 10);
-      attack(x, "u", x.u + (x.id === "1501" ? 0.6 * x.joy : 0), "终结技", {
+      attack(x, "u", x.u + (x === fire ? 60 * joyOf(x) : 0), "终结技", {
         note,
         breakPower: SKILLS[x.id]?.u?.bar ?? 30,
         aoe:
@@ -521,7 +835,15 @@ function simulate(team, f, detail = true) {
           ["1106", "1403", "1414", "1413", "1501"].includes(x.id),
       });
       if (x.id === "1106") alive().forEach((e) => (e.def = 2));
-    } else
+      if (x === fire && banger(x))
+        attack(x, "joy", 48, "火花终结技附伤", {
+          joy: true,
+          p: banger(x),
+          aoe: true,
+          secondary: true,
+        });
+    } else {
+      if (stage && !modern) turb = Math.min(15, turb + 1);
       record(
         x,
         "终结技",
@@ -536,7 +858,15 @@ function simulate(team, f, detail = true) {
             ? ""
             : " · 效果待适配"),
       );
-    if (x.id === "1502") instant(20);
+    }
+    if (x === yao) {
+      instant(20);
+      if (ascend()) {
+        x.en = Math.min(x.cap, x.en + (boosted() ? 30 : 12));
+        punch(10);
+        record(x, "升格回能", 0, "额外获得 10 爽点");
+      }
+    }
     if (x === cast) {
       for (const r of [25, 33.6, 39.2, 47.6])
         attack(x, "memory", r, "死龙吐息", { aoe: true, memory: true });
@@ -549,12 +879,27 @@ function simulate(team, f, detail = true) {
           y.dist - DB.l[x.cone].params[x.rank - 1][0] * 10000,
         );
     if (tribbie && x !== tribbie && !x.followed && !clear()) {
+      buff(
+        tribbie,
+        "tribbieBoost",
+        Math.min(2.16, status(tribbie, "tribbieBoost") + 0.72),
+        3,
+      );
       x.followed = true;
       gain(tribbie, 5);
       attack(tribbie, "follow", 18, "缇宝追击", { aoe: true, breakPower: 5 });
     }
   }
   function action(x) {
+    if (x === aha && ascension > 0) {
+      if (!--ascension) record(x, "升格结束");
+    }
+    if (x === emanator) {
+      wish(1);
+      record(aha, "令使回愿", 0, x.name + " 回合开始，愿力 +1");
+    }
+    if (x === yao && status(x, "field") && !--x.fx.field.value)
+      delete x.fx.field;
     const seq = x.seq.match(/[AE]U?/g),
       command = seq[x.n++ % seq.length],
       want = command[0] === "E",
@@ -562,6 +907,7 @@ function simulate(team, f, detail = true) {
     const skill = want && (sp >= cost || x.free) && !x.super && !x.done;
     const k = skill ? "b" : "a",
       label = skill ? "战技" : "普攻";
+    let iSpent = 0;
     const count = x === archer && skill ? 5 : 1;
     x.dist = !skill && x.id === "1101" ? 7000 : 10000;
     if (cyrene && x !== cyrene && x.future !== cyrene.n) {
@@ -571,9 +917,14 @@ function simulate(team, f, detail = true) {
     for (let i = 0; i < count && !clear(); i++) {
       if (skill && sp < cost && !x.free) break;
       const start = x.en;
+      const spent = skill && cost > 0 && (!x.free || x === fire);
       if (skill && x.free) x.free--;
       else if (!x.super) addSP(skill ? -cost : (SKILLS[x.id]?.a?.recover ?? 1));
-      if (skill && sparkle)
+      if (spent) iSpent += cost;
+      if (spent && status(x, "sparkCd") && sparkle) gain(sparkle, 1);
+      if (spent && x === fire && lcParams(x, 23053))
+        x.stacks = Math.min(4, x.stacks + 1);
+      if (spent && sparkle)
         all("spStacks", Math.min(3, status(sparkle, "spStacks") + cost), 2);
       if (x !== wolf && x !== cyrene && x !== cast)
         gain(x, skill ? x.gainE : x.gainA);
@@ -596,9 +947,11 @@ function simulate(team, f, detail = true) {
       if (skill && x === sparkle) {
         const t = party[0];
         if (t !== x) t.dist = Math.max(0, t.dist - 5000);
-        const value = 0.45 + x.crit * (x.eid === 6 ? 0.54 : 0.24);
-        buff(t, "sparkCd", value, 1);
-        if (x.eid === 6 && status(t, "cipher")) all("sparkCd", value, 1);
+        const value =
+          (x.eid >= 3 ? 0.486 : 0.45) +
+          x.crit * (x.eid === 6 ? 0.564 : x.eid >= 3 ? 0.264 : 0.24);
+        buff(t, "sparkCd", value, 2);
+        if (x.eid === 6 && status(t, "cipher")) all("sparkCd", value, 2);
         if (x.cone === "23034") {
           gain(x, 6);
           buff(t, "hymn", Math.min(0.45, status(t, "hymn") + 0.15), 3);
@@ -607,12 +960,45 @@ function simulate(team, f, detail = true) {
         note += " 首位行动提前50%";
       }
       if (skill && x === tribbie) buff(x, "pen", 0.24, 3);
-      if (skill && x.id === "1502") {
-        punch(3);
-        all("joy", (0.2 * x.joy) / 100, 3);
+      if (x === aha) {
+        wish(1);
+        if (skill) {
+          emanator =
+            party[f.emanator || 0] === aha
+              ? party.find((y) => y !== aha)
+              : party[f.emanator || 0];
+          const lc = lcParams(x, 23065);
+          if (emanator) {
+            if (lc) {
+              punch(lc[1]);
+              coneIgnore = Math.max(coneIgnore, lc[3]);
+            }
+            addSP(1);
+            note += " 令使 " + emanator.name + "，返还 1 战技点";
+          }
+        }
+      }
+      if (skill && ["1409", "1217", "1414"].includes(x.id)) supportWish();
+      if (x === yao) {
+        if (skill) buff(x, "field", 3, Infinity);
+        if (status(x, "field")) punch(3);
       }
       if (skill && x === wolf) punch(5);
-      if (skill && x.id === "1501") punch(1);
+      if (skill && x === fire) {
+        if (f.gift) {
+          addSP(2);
+          punch(
+            2 +
+              (ascend()
+                ? Math.min(boosted() ? 12 : 8, Math.floor(banger(x) / 10))
+                : 0),
+          );
+          note += " 红红火火";
+        } else {
+          punch(1);
+          note += " 恍恍惚惚";
+        }
+      }
       if (skill && x === cast) party.forEach((y) => lose(y, 0.3 * y.hpNow));
       if (skill && x.id === "1413") {
         lose(x, x.hpNow * 0.1);
@@ -631,42 +1017,63 @@ function simulate(team, f, detail = true) {
         " " +
         (x === wolf
           ? "隐藏分"
-          : x === cast
-            ? "新蕊"
-            : x === cyrene
-              ? "追忆"
-              : "能量") +
+          : x === aha
+            ? "愿力"
+            : x === cast
+              ? "新蕊"
+              : x === cyrene
+                ? "追忆"
+                : "能量") +
         " " +
         start.toFixed(1) +
         " → " +
         x.en.toFixed(1);
-      const n = status(x, "banger") || x.points;
+      const n = banger(x);
       const value = x.super
-        ? 476
+        ? 340
         : x.done
           ? 168
           : x.id === "1501" && skill
-            ? 160
-            : x[k];
+            ? 120
+            : x === aha
+              ? x[k] *
+                ((skill && x.eid >= 5) || (!skill && x.eid >= 3) ? 1.1 : 1)
+              : x[k];
       if (value)
         attack(x, k, value, x.super ? "强化普攻" : label, {
           note,
+          spent,
+          independent: x.super
+            ? 1 + 0.15 * Math.min(2, Math.floor(x.en / 60))
+            : 1,
           bonus: x === archer && skill ? Math.min(i, 2) : 0,
-          aoe: SKILLS[x.id]?.[k]?.aoe || (x === wolf && skill) || x.done,
+          aoe:
+            SKILLS[x.id]?.[k]?.aoe ||
+            ((x === wolf || x === aha) && skill) ||
+            x.done,
           splash:
             skill && x === cast
               ? 30
               : skill && x.id === "1501"
-                ? 80
-                : x === tribbie && !skill
-                  ? 15
-                  : 0,
+                ? 60
+                : x === yao && !skill
+                  ? 30
+                  : x === tribbie && !skill
+                    ? 15
+                    : 0,
           breakPower: SKILLS[x.id]?.[k]?.bar ?? (skill ? 20 : 10),
-          joy: !!(x.super && n),
+          joy: x === aha || !!(x.super && n),
           p: n,
           bounce: !!x.super,
         });
       else record(x, label, 0, note);
+      if (x === aha && skill && emanator)
+        attack(emanator, "additional", 20, "令使附伤", {
+          secondary: true,
+          aoe: true,
+          joy: true,
+          p: banger(emanator),
+        });
       if (x.id === "1409" && x.heal) {
         attack(x, "memory", (28 * x.heal) / x.hp, "小伊卡", {
           aoe: true,
@@ -676,14 +1083,23 @@ function simulate(team, f, detail = true) {
       }
       if (x.id === "1413" && skill)
         attack(x, "memory", 35, "长夜协同估算", { aoe: true, memory: true });
+      if (spent && wolf?.super && wolf.boxReady && banger(wolf)) {
+        wolf.boxReady = false;
+        box(1, "消耗战技点 · 首次必触发");
+      }
       if (x.super) {
-        if (!--x.super) x.en = 0;
+        box(3, "强化普攻 · 固定触发");
+        if (!--x.super) x.en = x.eid >= 1 ? Math.floor(x.en * 0.2) : 0;
       } else if (n && (x === wolf || (x.id === "1501" && skill)))
-        attack(x, "joy", x === wolf ? 40 : 60, "好活当赏", {
+        attack(x, "joy", 40, "好活当赏", {
+          secondary: true,
+          splash: x === fire ? 20 : 0,
           joy: true,
           p: n,
           aoe: x === wolf && skill,
         });
+      if (n && x === fire && skill)
+        attack(x, "joy", 20, "互动附伤", { joy: true, p: n, secondary: true });
       if (skill && x.joySkill)
         attack(x, "joy", x.joySkill, "附加欢愉", { joy: true, p: n });
       if (skill && x.cone === "23046") x.stacks = Math.min(x.stacks + 1, 4);
@@ -695,12 +1111,54 @@ function simulate(team, f, detail = true) {
     } else burst(x);
     for (const [key, fx] of Object.entries(x.fx))
       if (--fx.duration <= 0) delete x.fx[key];
+    x.batches = x.batches.filter((v) => --v.duration > 0);
+    if (bank && sp < maxSp) {
+      const refill = Math.min(bank, maxSp - sp);
+      addSP(refill);
+      bank -= refill;
+      record(sparkle, "储备回点", 0, "恢复 " + refill + " 点，剩余 " + bank);
+    }
+    if (x === archer && skill && iSpent >= 3 && sparkle) sparkle.free = 1;
     if (x.duration && !--x.duration) x.fast = 0;
   }
   function bursts() {
-    for (let i = 0; i < 2; i++) party.forEach(burst);
+    for (let i = 0; i < 2; i++) party.forEach((x) => burst(x));
   }
   enter();
+  punch(elators.length ? (f.opening ?? elators.length) : 0);
+  if (sign) buff(yao, "sign", 1, sign[3]);
+  if (archer) archer.charge = 1;
+  if (sparkle) all("sparkAtk", 0.45, Infinity);
+  if (tribbie) gain(tribbie, 30);
+  if (aha) {
+    aha.dist = 7000;
+    if (aha.eid >= 1) wish(5);
+    record(
+      aha,
+      "星神入场",
+      0,
+      "自身行动提前 30%，阿哈时刻速度 " + ahaSpeed.toFixed(2),
+    );
+  }
+  if (f.tech) {
+    if (yao) {
+      buff(yao, "field", 3, Infinity);
+      punch(3);
+      record(yao, "秘技结界", 0, "免费展开结界");
+    }
+    wolfTechnique();
+    if (aha) instant(20);
+    if (sparkle) {
+      addSP(3);
+      gain(sparkle, 20);
+      record(sparkle, "秘技入场", 0, "战技点 +3，基础能量 +20");
+    }
+    if (tribbie) buff(tribbie, "pen", 0.24, 3);
+    if (archer) {
+      archer.charge++;
+      attack(archer, "tech", 200, "秘技攻击", { aoe: true });
+    }
+  }
   bursts();
   while (!finished && turns < 5000) {
     if (clear()) {
@@ -717,13 +1175,13 @@ function simulate(team, f, detail = true) {
       x.dist / spd(x),
       e.dist / e.speed,
       stage ? deadline - time : Infinity,
-      points ? ahaDist / ahaSpeed : Infinity,
+      elators.length ? ahaDist / ahaSpeed : Infinity,
     );
     if (time + dt > f.limit + 1e-8) break;
     time += dt;
     for (const y of party) y.dist = Math.max(0, y.dist - spd(y) * dt);
     for (const y of alive()) y.dist = Math.max(0, y.dist - y.speed * dt);
-    if (points) ahaDist = Math.max(0, ahaDist - ahaSpeed * dt);
+    if (elators.length) ahaDist = Math.max(0, ahaDist - ahaSpeed * dt);
     if (stage && time >= deadline - 1e-8) {
       cycle++;
       deadline += 100;
@@ -731,9 +1189,16 @@ function simulate(team, f, detail = true) {
       for (let j = 0; j < turb && !clear(); j++) {
         const es = alive(),
           t = es[j % es.length],
-          v = t.hp * 0.012;
-        harm(t, v);
-        record(null, "记忆紊流", v, "按最大生命1.2%轮流分配", t);
+          rate = modern && wave === 0 ? 0.02 : 0.012,
+          v = t.hp * rate;
+        harm(t, v, false);
+        record(
+          null,
+          "记忆紊流",
+          v,
+          "按最大生命 " + rate * 100 + "% 轮流分配",
+          t,
+        );
       }
       turb = 0;
     } else if (e.dist < 1e-7) {
@@ -747,7 +1212,7 @@ function simulate(team, f, detail = true) {
         note += " · 首位受击回能至 " + party[0].en.toFixed(1);
       }
       record(null, "敌方行动", 0, note, e);
-    } else if (points && ahaDist < 1e-7) {
+    } else if (elators.length && ahaDist < 1e-7) {
       ahaDist = 10000;
       instant();
     } else {
@@ -769,6 +1234,11 @@ function simulate(team, f, detail = true) {
     cycle,
     maxSp,
     ahaSpeed,
+    moments,
+    returned,
+    debtLoss,
+    ascension,
+    points,
     remaining: alive().reduce((s, e) => s + e.left, 0),
   };
 }

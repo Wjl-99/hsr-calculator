@@ -178,6 +178,131 @@ new Function(
       assert.equal(clear.kill, 100);
       assert.equal(clear.log.find((o) => o.action === "第 2 波").sp, 2);
       assert.ok(clear.effective < clear.total);
+      // Slots 2–4 must obey their burst policy even at full energy.
+      const disabled = [x, y, e, member("1003")].map((m) => ({
+        ...m,
+        energy: 100,
+        auto: 0,
+      }));
+      assert.equal(
+        simulate(disabled, f).party.reduce((s, m) => s + m.ultCount, 0),
+        0,
+      );
+      assert.deepEqual(
+        STAGES.slice(3).map((o) => o.id),
+        [30127121, 30127122, 30127123],
+      );
+      assert.deepEqual(
+        STAGES.slice(3).flatMap((o) => o.waves.flat().map((e) => e.hp)),
+        [
+          4462237, 3718531, 19832163, 4650782, 4134028, 15502607, 2618684,
+          5237367, 16366772,
+        ],
+      );
+      const modern = reference(3),
+        played = simulate(modern.team, modern.f);
+      for (let i = 3; i < 6; i++) {
+        const cfg = reference(i),
+          res = simulate(cfg.team, cfg.f);
+        near(res.total, simulate(cfg.team, cfg.f, false).total);
+        near(
+          res.total,
+          res.log.reduce((s, o) => s + o.dmg, 0),
+        );
+        assert.ok(
+          res.log.every(
+            (o, j) =>
+              o.sp >= 0 &&
+              o.sp <= res.maxSp &&
+              Number.isFinite(o.hp) &&
+              (!j || o.time >= res.log[j - 1].time),
+          ),
+        );
+      }
+      const basic = simulate([{ ...y, seq: "A", auto: 0 }], {
+        ...modern.f,
+        limit: 150,
+      });
+      const skill = simulate([{ ...x, auto: 0 }], { ...modern.f, limit: 150 });
+      near(basic.log.find((o) => o.action === "普攻").factors.增伤, 1.5);
+      near(basic.log.find((o) => o.action === "记忆紊流").dmg, 4462237 * 0.02);
+      assert.ok(!skill.log.some((o) => o.action === "记忆紊流"));
+      const onlyWolf = { ...member("1506"), speed: 150 };
+      for (const [ownership, base] of [80, 94, 106].entries()) {
+        near(simulate([onlyWolf], { ...f, ownership }).ahaSpeed, base + 30);
+        near(
+          simulate([onlyWolf], { ...reference(2).f, limit: 1, ownership })
+            .ahaSpeed,
+          110,
+        );
+      }
+      const god = { ...member("1511"), speed: 140, cone: "23065" };
+      const solo = simulate([god], { ...f, tech: 1, opening: 12, limit: 1 });
+      near(solo.ahaSpeed, 106 + 152 / 5);
+      assert.equal(solo.points, 12);
+      assert.equal(solo.party[0].en, 1);
+      assert.equal(
+        solo.log.find((o) => o.action === "阿哈压轴").factors.欢愉度,
+        2.5,
+      );
+      const first = played.log.filter((o) => o.moment === 1 && o.time === 0);
+      const main = first.filter((o) => o.factors);
+      assert.equal(main.at(-1).action, "阿哈压轴");
+      assert.equal(main[0].action, "赠君一卦");
+      near(main[0].factors.倍率, 1);
+      assert.ok(
+        first.findIndex((o) => o.action === "普通欢愉技") >
+          first.findIndex((o) => o.action === "火花弹射"),
+      );
+      const truth = first.filter((o) => o.action === "压轴真伤");
+      assert.equal(truth.length, 2);
+      near(truth[0].dmg, truth[1].dmg);
+      near(
+        truth[0].dmg * 2,
+        main.reduce((s, o) => s + o.dmg / o.factors.真伤, 0) * 0.2,
+      );
+      assert.ok(played.log.some((o) => o.action === "令使回愿"));
+      assert.ok(played.log.some((o) => o.action === "头号补给盲盒"));
+      assert.ok(played.party[3].ultCount > 0 && played.returned > 0);
+      near(
+        played.log.find((o) => o.slot === 3 && o.action === "战技").time,
+        7000 / 155,
+      );
+      const start = simulate([{ ...god, eid: 1, energy: 100, truth: 100 }], {
+        ...f,
+        tech: 1,
+        limit: 1,
+      });
+      assert.equal(start.party[0].en, 2);
+      assert.equal(start.ascension, 3);
+      near(
+        start.log.find((o) => o.action === "压轴真伤").dmg,
+        start.log.find((o) => o.action === "阿哈压轴").dmg * 0.1,
+      );
+      const quick = simulate([{ ...god, energy: 100 }], {
+        ...f,
+        limit: 60,
+        opening: 20,
+        afterMoment: 0,
+      });
+      near(
+        quick.log.find((o) => o.action === "阿哈时刻").time,
+        8000 / quick.ahaSpeed,
+      );
+      assert.equal(quick.returned, 2);
+      const e6 = simulate([{ ...god, eid: 6, energy: 100 }], {
+        ...f,
+        limit: 1,
+      });
+      near(e6.debtLoss, f.hp * 0.2);
+      assert.equal(e6.moments, 1);
+      assert.equal(e6.log.find((o) => o.action === "阿哈时刻").time, 0);
+      const off = simulate([{ ...god, energy: 100, auto: 0 }], {
+        ...f,
+        limit: 1,
+      });
+      assert.equal(off.ascension, 0);
+      assert.equal(off.moments, 0);
       console.log("Engine checks passed");
     }.toString() +
     ")()",
