@@ -52,6 +52,7 @@ function member(id) {
   };
 }
 function stats(x) {
+  if (typeof Relics !== "undefined") x = Relics.apply(x);
   const c = DB.c[x.id],
     l = DB.l[x.cone],
     p = {};
@@ -125,31 +126,40 @@ function multipliers({
   };
   return { amount: Object.values(factors).reduce((v, n) => v * n, 1), factors };
 }
-function simulate(team, f, detail = true) {
+// A plan is a prefix of decision keys. Re-simulating a shorter prefix restores
+// the exact earlier state, including nested attacks and same-AV interruptions.
+function simulate(team, f, detail = true, plan, autoTail = false) {
+  const manual = Array.isArray(plan);
+  const interactive = manual || detail;
+  const decisions = [];
+  let prompt = null;
   const stage = f.stage ? STAGES[f.stage - 1] : null;
   const waves = stage
     ? stage.waves
     : [[{ ...f, resist: {}, weak: [], toughness: 0 }]];
-  const party = team.map((m) => ({
-    ...stats(m),
-    cap: m.id === "1511" ? 8 : m.id === "1506" ? 60 : m.cap,
-    en:
-      m.id === "1511"
-        ? Math.floor((8 * m.energy) / 100)
-        : m.id === "1506"
-          ? (60 * m.energy) / 100
-          : (m.cap * m.energy) / 100,
-    dist: 10000,
-    n: 0,
-    sum: 0,
-    fast: 0,
-    charge: 0,
-    stacks: 0,
-    fx: {},
-    batches: [],
-    hpNow: m.hp,
-    ultCount: 0,
-  }));
+  const party = team.map((input) => {
+    const m = stats(input);
+    return {
+      ...m,
+      cap: m.id === "1511" ? 8 : m.id === "1506" ? 60 : m.cap,
+      en:
+        m.id === "1511"
+          ? Math.floor((8 * m.energy) / 100)
+          : m.id === "1506"
+            ? (60 * m.energy) / 100
+            : (m.cap * m.energy) / 100,
+      dist: 10000,
+      n: 0,
+      sum: 0,
+      fast: 0,
+      charge: 0,
+      stacks: 0,
+      fx: {},
+      batches: [],
+      hpNow: m.hp,
+      ultCount: 0,
+    };
+  });
   const by = (id) => party.find((x) => x.id === String(id));
   const elators = party.filter((x) => DB.c[x.id].path === "Elation");
   const modern = stage?.id >= 30127121;
@@ -253,7 +263,12 @@ function simulate(team, f, detail = true) {
     party.forEach((x) => buff(x, k, v, d));
   }
   const alive = () => enemies.filter((e) => e.left > 0);
-  const target = () => alive()[f.target === 1 ? alive().length - 1 : 0];
+  let focus = null;
+  const defaultTarget = () => {
+    const remaining = alive();
+    return remaining[f.target === 1 ? remaining.length - 1 : 0];
+  };
+  const target = () => (focus?.left > 0 ? focus : defaultTarget());
   const clear = () => !enemies.some((e) => e.left > 0);
   const gain = (x, v) => {
     if ([cast, cyrene, wolf, aha].includes(x)) return;
@@ -729,17 +744,113 @@ function simulate(team, f, detail = true) {
       );
     }
   }
-  function burst(x, manual = false) {
-    if (
-      x.lastBurst === time ||
-      (!manual && x.auto !== 1) ||
-      !x.cap ||
-      x.en + 1e-7 < x.cap ||
-      clear() ||
-      x.super ||
-      x.done
-    )
-      return;
+  function decide(type, options, suggested, reason = "") {
+    const awaitingChoice =
+      manual && (!autoTail || decisions.length < plan.length);
+    const key = awaitingChoice ? plan[decisions.length] : suggested;
+    const selected = options.find((o) => o.key === key);
+    const event = {
+      type,
+      time,
+      wave: wave + 1,
+      cycle,
+      phase,
+      logIndex: log.length,
+    };
+    if (!selected) {
+      prompt = {
+        ...event,
+        slot: options[0].slot,
+        options,
+        suggested,
+        reason,
+        sp,
+        points,
+      };
+      return null;
+    }
+    decisions.push({ ...event, ...selected, options });
+    return selected;
+  }
+
+  // Omit target variants for party buffs, area attacks and random bounces.
+  // The bare key always follows the configured focus order, even on wave 2.
+  function choices(x, k, key, label) {
+    const slot = party.indexOf(x);
+    const available = alive();
+    if (available.length < 2 || !canAim(x, k)) return [{ slot, key, label }];
+    const primary = defaultTarget();
+    return [primary, ...available.filter((e) => e !== primary)].map((e) => {
+      const index = enemies.indexOf(e);
+      return {
+        slot,
+        key: e === primary ? key : key + "@" + index,
+        label: label + " · " + e.name,
+        target: index,
+      };
+    });
+  }
+  function isArea(x, k) {
+    if (SKILLS[x.id]?.[k]?.aoe) return true;
+    if (k === "u")
+      return (
+        x === aha || ["1106", "1403", "1414", "1413", "1501"].includes(x.id)
+      );
+    return ((x === wolf || x === aha) && k === "b") || x.done;
+  }
+  function canAim(x, k) {
+    if (isArea(x, k) || (x.super && k !== "u")) return false;
+    return !!x[k] || (x === fire && k === "b");
+  }
+  const ready = (x) =>
+    x.lastBurst !== time &&
+    x.cap > 0 &&
+    x.en + 1e-7 >= x.cap &&
+    !x.super &&
+    !x.done;
+  // A skip passes the entire current interrupt window. Reopen it only after
+  // a real event, never because the same frame was checked a second time.
+  let deferred = false;
+  function offerBurst(preferred) {
+    if (prompt || deferred || clear()) return false;
+    let caster = preferred;
+    const savedFocus = focus;
+    if (interactive) {
+      const options = party
+        .filter(ready)
+        .flatMap((x) =>
+          choices(x, "u", "u:" + party.indexOf(x), x.name + "终结技"),
+        );
+      if (!options.length) return false;
+      options.push({ slot: -1, key: "skip", label: "暂缓全部终结技" });
+      const selected = decide(
+        "burst",
+        options,
+        preferred ? "u:" + party.indexOf(preferred) : "skip",
+      );
+      if (!selected) return false;
+      if (selected.key === "skip") {
+        deferred = true;
+        return false;
+      }
+      caster = party[selected.slot];
+      focus = enemies[selected.target] || null;
+    }
+    if (!caster) return false;
+    burst(caster);
+    focus = savedFocus;
+    return true;
+  }
+
+  // Manual-only inserts. A cast can refill another teammate at the same AV.
+  // Auto records one pass so every prefix replays through the same windows.
+  function optionalBursts() {
+    if (!interactive) return;
+    while (offerBurst(null)) {
+      if (!party.some(ready)) break;
+    }
+  }
+  function burst(x) {
     x.lastBurst = time;
     const before = x.en;
     x.en = x === aha ? before - 8 : 0;
@@ -830,9 +941,7 @@ function simulate(team, f, detail = true) {
       attack(x, "u", x.u + (x === fire ? 60 * joyOf(x) : 0), "终结技", {
         note,
         breakPower: SKILLS[x.id]?.u?.bar ?? 30,
-        aoe:
-          SKILLS[x.id]?.u?.aoe ||
-          ["1106", "1403", "1414", "1413", "1501"].includes(x.id),
+        aoe: isArea(x, "u"),
       });
       if (x.id === "1106") alive().forEach((e) => (e.def = 2));
       if (x === fire && banger(x))
@@ -895,16 +1004,38 @@ function simulate(team, f, detail = true) {
       if (!--ascension) record(x, "升格结束");
     }
     if (x === emanator) {
+      const hadWish = ready(aha);
       wish(1);
       record(aha, "令使回愿", 0, x.name + " 回合开始，愿力 +1");
+      if (interactive && !hadWish && ready(aha)) {
+        optionalBursts();
+        if (prompt || clear()) return;
+      }
     }
     if (x === yao && status(x, "field") && !--x.fx.field.value)
       delete x.fx.field;
     const seq = x.seq.match(/[AE]U?/g),
-      command = seq[x.n++ % seq.length],
+      command = seq[x.n % seq.length],
       want = command[0] === "E",
       cost = x === archer ? 2 : (SKILLS[x.id]?.b?.cost ?? 1);
-    const skill = want && (sp >= cost || x.free) && !x.super && !x.done;
+    const canSkill = (sp >= cost || x.free) && !x.super && !x.done;
+    let skill = want && canSkill;
+    if (interactive) {
+      const options = choices(x, "a", "A", x.super ? "强化普攻" : "普攻");
+      if (canSkill) options.push(...choices(x, "b", "E", "战技"));
+      const reason =
+        x.super || x.done
+          ? "当前形态仅可普攻"
+          : canSkill
+            ? ""
+            : "战技需要 " + cost + " 点，当前仅有 " + sp + " 点";
+      const selected = decide("turn", options, skill ? "E" : "A", reason);
+      if (!selected) return;
+      skill = selected.key.startsWith("E");
+      focus = enemies[selected.target] || null;
+    }
+    x.n++;
+    turns++;
     const k = skill ? "b" : "a",
       label = skill ? "战技" : "普攻";
     let iSpent = 0;
@@ -916,6 +1047,7 @@ function simulate(team, f, detail = true) {
     }
     for (let i = 0; i < count && !clear(); i++) {
       if (skill && sp < cost && !x.free) break;
+      deferred = false;
       const start = x.en;
       const spent = skill && cost > 0 && (!x.free || x === fire);
       if (skill && x.free) x.free--;
@@ -938,7 +1070,7 @@ function simulate(team, f, detail = true) {
         x.duration = 3;
       }
       let note =
-        want && !skill && !x.super && !x.done ? "战技点不足，改普攻" : "";
+        want && !canSkill && !x.super && !x.done ? "战技点不足，改普攻" : "";
       if (skill && x.id === "1101" && x !== party[0]) {
         party[0].dist = 0;
         buff(party[0], "pull", 0.66, 1);
@@ -1047,10 +1179,7 @@ function simulate(team, f, detail = true) {
             ? 1 + 0.15 * Math.min(2, Math.floor(x.en / 60))
             : 1,
           bonus: x === archer && skill ? Math.min(i, 2) : 0,
-          aoe:
-            SKILLS[x.id]?.[k]?.aoe ||
-            ((x === wolf || x === aha) && skill) ||
-            x.done,
+          aoe: isArea(x, k),
           splash:
             skill && x === cast
               ? 30
@@ -1103,12 +1232,25 @@ function simulate(team, f, detail = true) {
       if (skill && x.joySkill)
         attack(x, "joy", x.joySkill, "附加欢愉", { joy: true, p: n });
       if (skill && x.cone === "23046") x.stacks = Math.min(x.stacks + 1, 4);
-      if (count > 1) burst(x);
+      if (i + 1 < count && !clear()) {
+        // Archer can insert an ultimate between consecutive shots, including
+        // a teammate's skill-point recovery that extends the chain.
+        const immediate = x.auto === 1 && ready(x);
+        if (immediate || (interactive && (sp >= cost || x.free))) {
+          if (immediate) offerBurst(x);
+          if (sp >= cost || x.free) optionalBursts();
+          if (prompt) return;
+        }
+      }
     }
-    if (command.endsWith("U") && x.auto === 2 && !clear()) {
-      if (x.cap && x.en >= x.cap && !x.super && !x.done) burst(x, true);
-      else record(x, "未能开大", 0, "指定时点资源不足或当前状态不允许");
-    } else burst(x);
+    focus = null;
+    const scheduled = command.endsWith("U") && x.auto === 2 && !clear();
+    if (scheduled && !(x.cap && x.en >= x.cap && !x.super && !x.done)) {
+      record(x, "未能开大", 0, "指定时点资源不足或当前状态不允许");
+    } else if (ready(x) && (scheduled || x.auto === 1)) {
+      offerBurst(x);
+      if (prompt) return;
+    }
     for (const [key, fx] of Object.entries(x.fx))
       if (--fx.duration <= 0) delete x.fx[key];
     x.batches = x.batches.filter((v) => --v.duration > 0);
@@ -1122,7 +1264,15 @@ function simulate(team, f, detail = true) {
     if (x.duration && !--x.duration) x.fast = 0;
   }
   function bursts() {
-    for (let i = 0; i < 2; i++) party.forEach((x) => burst(x));
+    if (prompt || deferred || clear()) return;
+    // Keep the original two ordered passes for automatic casts, including
+    // a later slot recharging an earlier one. Recheck after each interruption.
+    for (let i = 0; i < 2; i++) {
+      for (const x of party) {
+        if (x.auto === 1 && ready(x) && !offerBurst(x)) return;
+      }
+    }
+    optionalBursts();
   }
   enter();
   punch(elators.length ? (f.opening ?? elators.length) : 0);
@@ -1160,9 +1310,11 @@ function simulate(team, f, detail = true) {
     }
   }
   bursts();
-  while (!finished && turns < 5000) {
+  while (!prompt && !finished && turns < 5000) {
+    deferred = false;
     if (clear()) {
       advancePhase();
+      if (!finished) optionalBursts();
       continue;
     }
     const x = party.reduce((a, b) =>
@@ -1216,12 +1368,16 @@ function simulate(team, f, detail = true) {
       ahaDist = 10000;
       instant();
     } else {
-      turns++;
       action(x);
     }
     bursts();
   }
   return {
+    prompt,
+    decisions,
+    sp,
+    time,
+    enemies,
     total,
     effective,
     zeroCycleDamage,
@@ -1263,9 +1419,14 @@ function* candidates(team, f, range, step, rotate) {
     const r = simulate(t, f, false);
     if (
       !best ||
-      (r.kill ?? Infinity) < (best.kill ?? Infinity) ||
-      (r.kill === best.kill &&
-        (r.kill === null ? r.effective > best.effective : r.turns < best.turns))
+      (r.kill ?? Infinity) < (best.kill ?? Infinity) - 1e-7 ||
+      (r.kill === null &&
+        best.kill === null &&
+        r.effective > best.effective + 1e-7) ||
+      (r.kill !== null &&
+        best.kill !== null &&
+        Math.abs(r.kill - best.kill) < 1e-7 &&
+        r.turns < best.turns)
     )
       best = { ...r, team: t };
     yield count;
@@ -1281,4 +1442,71 @@ function search(...args) {
     result = it.next();
   } while (!result.done);
   return result.value;
+}
+
+// Explore alternative actions, keeping the best few prefixes at each depth.
+// An override only fixes the decisions through that event. Later turns use
+// the configured automatic policy on the newly simulated state.
+function* exploreRotations(team, field, depth = 2, windowSize = 80) {
+  const baseline = simulate(team, field, false, [], true);
+  const score = (r) => ({
+    kill: r.kill,
+    turns: r.turns,
+    effective: r.effective,
+    total: r.total,
+  });
+  const compare = (a, b) => {
+    if (a.kill == null && b.kill == null)
+      return b.effective - a.effective || a.turns - b.turns;
+    const gap = (a.kill ?? Infinity) - (b.kill ?? Infinity);
+    return Math.abs(gap) > 1e-7 ? gap : a.turns - b.turns;
+  };
+  const first = {
+    ...score(baseline),
+    decisions: baseline.decisions,
+    edits: [],
+    start: 0,
+  };
+  let wave = [first],
+    tested = 0;
+  const best = [];
+  for (let n = 0; n < depth; n++) {
+    const frontier = [];
+    for (const row of wave) {
+      const keys = row.decisions.map((d) => d.key);
+      for (let i = row.start; i < Math.min(windowSize, keys.length); i++) {
+        const step = row.decisions[i];
+        for (const opt of step.options) {
+          if (opt.key === step.key) continue;
+          const plan = [...keys.slice(0, i), opt.key];
+          const v = simulate(team, field, false, plan, true);
+          if (v.prompt) continue;
+          const edits = [
+            ...row.edits,
+            {
+              time: step.time,
+              index: i,
+              slot: step.slot,
+              from: step.label,
+              to: opt.label,
+            },
+          ];
+          const item = { ...score(v), edits, plan, start: i + 1 };
+          if (compare(item, first) < 0) {
+            best.push(item);
+            best.sort(compare);
+            best.length = Math.min(5, best.length);
+          }
+          if (n + 1 < depth) {
+            frontier.push({ ...item, decisions: v.decisions });
+            frontier.sort(compare);
+            frontier.length = Math.min(4, frontier.length);
+          }
+          yield ++tested;
+        }
+      }
+    }
+    wave = frontier;
+  }
+  return { baseline: score(baseline), best, tested, depth, windowSize };
 }

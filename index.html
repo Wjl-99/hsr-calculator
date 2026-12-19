@@ -173,36 +173,6 @@
     summary {
       color: #87dfd7;
     }
-    .track {
-      position: relative;
-      height: 24px;
-      background: #0d1627;
-      flex: 1;
-      border-radius: 5px;
-      background-image: linear-gradient(90deg, #34415a 1px, transparent 1px);
-      background-size: 20%;
-    }
-    i {
-      position: absolute;
-      top: 3px;
-      transform: translateX(-50%);
-      font: normal 12px/18px monospace;
-      text-align: center;
-      width: 18px;
-      height: 18px;
-      border-radius: 5px;
-      color: #10192b;
-    }
-    .line {
-      display: flex;
-      gap: 12px;
-      margin: 9px 10px 9px 0;
-    }
-    .line span {
-      width: 76px;
-      overflow: hidden;
-      white-space: nowrap;
-    }
     a {
       color: #83dfd4;
     }
@@ -264,20 +234,72 @@
       min-width: 0;
     }
   </style>
+  <link rel="stylesheet" href="studio.css" />
   <main>
     <header>
-      <h1><b>✧</b> 星轨演算室</h1>
-      <small>崩坏：星穹铁道　/　战斗模拟　v0.3</small
-      ><button class="right" onclick="save()">导出配置</button
-      ><label class="btn"
-        >导入 JSON<input
+      <div class="brand">
+        <svg
+          viewBox="0 0 48 48"
+          width="44"
+          height="44"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="24"
+            cy="24"
+            r="17"
+            stroke="#cdac7a"
+            stroke-dasharray="38 16"
+          />
+          <ellipse
+            cx="24"
+            cy="24"
+            rx="24"
+            ry="7"
+            transform="rotate(-32 24 24)"
+            stroke="#91dcd6"
+            stroke-width="1.5"
+          />
+          <path
+            d="M24 4Q25 23 39 24Q25 25 24 44Q23 25 9 24Q23 23 24 4"
+            fill="#ffe0a1"
+          />
+          <circle cx="39" cy="9" r="2" fill="#8ee5d8" />
+        </svg>
+        <div>
+          <h1>星轨演算室</h1>
+          <small>崩坏：星穹铁道　/　战斗模拟　v0.4</small>
+        </div>
+      </div>
+      <div class="row tools">
+        <button onclick="findTool()" title="搜索角色、光锥、功能">
+          搜索 <kbd>Ctrl K</kbd>
+        </button>
+        <button onclick="Archive.show()">我的编队</button>
+        <button onclick="save()">导出配置</button>
+        <button onclick="$('fileLoad').click()">导入 JSON / 图片</button>
+        <input
+          id="fileLoad"
+          type="file"
           hidden
           style="display: none"
-          type="file"
-          accept=".json"
-          onchange="restore(this)" /></label
-      ><button onclick="reset()">示例队伍</button>
+          accept=".json,.png"
+          onchange="restore(this)"
+        />
+        <button
+          class="primary"
+          onclick="shareReport()"
+          title="含完整配置，分享请发送原图"
+        >
+          分享战报 ↗
+        </button>
+      </div>
     </header>
+    <dialog id="archive" class="popup"></dialog>
+    <dialog id="finder" class="popup"></dialog>
+    <dialog id="speedGuide" class="popup"></dialog>
+    <div id="toast" role="status" hidden></div>
     <section id="scenarios" aria-live="polite">
       <div class="row">
         <span>正在加载关卡和角色数据。若长时间没有显示队伍，请重新加载。</span>
@@ -285,6 +307,10 @@
       </div>
       <noscript>请启用 JavaScript 后再打开模拟器。</noscript>
     </section>
+    <div class="jump">
+      <a href="#editor">编队配装</a><a href="#battlefield">敌人</a
+      ><a href="#tabs">行动轴</a><a href="#history">明细</a>
+    </div>
     <div class="layout">
       <aside id="editor"></aside>
       <div id="out">
@@ -296,8 +322,13 @@
         </section>
         <section id="history"></section>
         <section>
-          <details open>
+          <details>
             <summary>计算范围与假设</summary>
+            <p>
+              在行动轨迹中选择我方出手后，可从这一步切到手动排轴。出招和插大逐步确认，Archer
+              连射自动续射。更改编队或战场会重置手动进度，请先用“我的编队”保存。图片导入只支持本工具生成的
+              PNG 原图。
+            </p>
             <p>
               按 80 级期望伤害计算，统计总伤含溢出。首轮 150 AV，后续每轮 100
               AV，换波重置行动条和当前轮，保留能量及战技点。技能优先按行动循环执行，点数不足改普攻。优先读取技能回能表，缺失时按普攻回
@@ -337,5 +368,10 @@
   <script src="engine.js"></script>
   <script src="stages.js"></script>
   <script src="reference.js"></script>
+  <script src="relics.js"></script>
+  <script src="report.js"></script>
+  <script src="library.js"></script>
+  <script src="speed.js"></script>
+  <script src="timeline.js"></script>
   <script src="app.js"></script>
 </html>

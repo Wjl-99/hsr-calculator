@@ -307,3 +307,6 @@ new Function(
     }.toString() +
     ")()",
 )(assert);
+
+require("./manual.test.cjs");
+require("./relics.test.cjs");
